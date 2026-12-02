@@ -31,7 +31,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sudokukids.engine.Puzzle
-import com.example.sudokukids.engine.Step
+import com.example.sudokukids.engine.Stage
 
 enum class Entry { NONE, NOTE, CORRECT, WRONG }
 
@@ -119,7 +119,7 @@ fun regionColors(n: Int, region: IntArray): IntArray {
 }
 
 @Composable
-fun BoardView(gs: GameState, step: Step?, canTap: (Int) -> Boolean, modifier: Modifier = Modifier) {
+fun BoardView(gs: GameState, stage: Stage?, canTap: (Int) -> Boolean, modifier: Modifier = Modifier) {
     val n = gs.n
     val tm = rememberTextMeasurer()
     val tint = remember(gs.p) { regionColors(n, gs.p.region) }
@@ -163,19 +163,30 @@ fun BoardView(gs: GameState, step: Step?, canTap: (Int) -> Boolean, modifier: Mo
             if (i in conflicts) drawRect(Color(0xFFEF5350).copy(alpha = 0.38f), tl, sz)
         }
 
-        // 2) 教学提示：半透明遮罩 + 圈出关键格 + 闪烁描边目标格
-        if (step != null) {
-            for (i in step.unit) {
-                drawRect(Color(0xFFFFD54F).copy(alpha = 0.38f), Offset((i % n) * cs, (i / n) * cs), Size(cs, cs))
+        // 2) 教学图层：黄色遮罩(当前讲的行/列/宫) → 灰色(被挡住) → 绿色发光(同一数字) → 橙圈(线索) → 闪烁(落点)
+        if (stage != null) {
+            for (i in stage.unit) {
+                drawRect(Color(0xFFFFD54F).copy(alpha = 0.42f), Offset((i % n) * cs, (i / n) * cs), Size(cs, cs))
             }
-            for (i in step.marks) {
+            for (i in stage.shade) {
+                drawRect(Color(0xFF546E7A).copy(alpha = 0.30f), Offset((i % n) * cs, (i / n) * cs), Size(cs, cs))
+            }
+            if (stage.digit != 0) {
+                for (i in 0 until n * n) {
+                    if (gs.values[i] != stage.digit) continue
+                    val tl = Offset((i % n) * cs, (i / n) * cs)
+                    drawRect(Color(0xFF43A047).copy(alpha = 0.50f), tl, Size(cs, cs))
+                    drawCircle(Color(0xFF2E7D32), cs * 0.44f, Offset((i % n + 0.5f) * cs, (i / n + 0.5f) * cs), style = Stroke(2.5.dp.toPx()))
+                }
+            }
+            for (i in stage.marks) {
                 drawCircle(
                     Color(0xFFFB8C00), cs * 0.42f, Offset((i % n + 0.5f) * cs, (i / n + 0.5f) * cs),
-                    style = Stroke(2.5.dp.toPx())
+                    style = Stroke(3.dp.toPx())
                 )
             }
-            if (step.target >= 0) {
-                val t = step.target
+            if (stage.target >= 0) {
+                val t = stage.target
                 val m = 2.dp.toPx()
                 drawRect(Color(0xFFFF7043).copy(alpha = pulse * 0.45f), Offset((t % n) * cs, (t / n) * cs), Size(cs, cs))
                 drawRect(
@@ -217,30 +228,33 @@ fun BoardView(gs: GameState, step: Step?, canTap: (Int) -> Boolean, modifier: Mo
             drawText(tl, topLeft = Offset((i % n) * cs + (cs - tl.size.width) / 2f, (i / n) * cs + (cs - tl.size.height) / 2f))
         }
 
-        // 5) 草稿笔记
+        // 5) 草稿笔记 与 教学候选数
         val sub = if (n == 4) 2 else 3
         val ns = cs / sub
-        val small = TextStyle(fontSize = (ns * 0.7f).toSp(), fontWeight = FontWeight.Medium, color = Color(0xFF546E7A))
-        for (i in 0 until n * n) {
-            val bits = gs.notes[i]
-            if (bits == 0 || gs.values[i] != 0) continue
+        fun notes(cell: Int, bits: Int, color: Color) {
+            val st = TextStyle(fontSize = (ns * 0.7f).toSp(), fontWeight = FontWeight.Medium, color = color)
             for (d in 1..n) {
                 if ((bits and (1 shl (d - 1))) == 0) continue
                 val idx = d - 1
-                val tl = tm.measure("$d", small)
+                val tl = tm.measure("$d", st)
                 drawText(
                     tl, topLeft = Offset(
-                        (i % n) * cs + (idx % sub) * ns + (ns - tl.size.width) / 2f,
-                        (i / n) * cs + (idx / sub) * ns + (ns - tl.size.height) / 2f
+                        (cell % n) * cs + (idx % sub) * ns + (ns - tl.size.width) / 2f,
+                        (cell / n) * cs + (idx / sub) * ns + (ns - tl.size.height) / 2f
                     )
                 )
             }
         }
-
-        // 6) 排除提示：划掉的候选数
-        if (step != null) {
+        for (i in 0 until n * n) {
+            if (gs.notes[i] != 0 && gs.values[i] == 0) notes(i, gs.notes[i], Color(0xFF546E7A))
+        }
+        if (stage != null) {
+            for ((cell, mask) in stage.cands) {
+                if (gs.values[cell] == 0) notes(cell, mask, Color(0xFFD84315))
+            }
+            // 6) 可以划掉的候选数
             val red = TextStyle(fontSize = (cs * 0.26f).toSp(), fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
-            for ((cell, d) in step.elims) {
+            for ((cell, d) in stage.elims) {
                 val tl = tm.measure("×$d", red)
                 drawText(
                     tl, topLeft = Offset(
